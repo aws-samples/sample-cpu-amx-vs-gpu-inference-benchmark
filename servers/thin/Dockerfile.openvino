@@ -1,0 +1,26 @@
+# bench-thin:openvino (design 7.4, 7.5): the thin server on the export image's pinned
+# OpenVINO stack (optimum-intel 2.3.0, openvino 2026.4.1, transformers 5.15.x, torch 2.14.0+cpu).
+# Build from the repository root:
+#   docker build -f servers/thin/Dockerfile.openvino .
+FROM public.ecr.aws/docker/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+# Debian security updates published after the pinned base digest (openssl, glibc and zstd at the
+# 2026-12 re-pin); the pinned digest stays the reproducible starting point.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY servers/export/requirements.lock /app/requirements.lock
+RUN python -m pip install --no-cache-dir --require-hashes --no-deps -r /app/requirements.lock \
+        --extra-index-url https://download.pytorch.org/whl/cpu \
+    && python -c "import openvino, optimum.intel, transformers; print('openvino', openvino.__version__, 'transformers', transformers.__version__)"
+
+COPY servers/__init__.py /app/servers/__init__.py
+COPY servers/thin /app/servers/thin
+
+ENV PYTHONUNBUFFERED=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+    THIN_HOST=127.0.0.1 THIN_PORT=8000 THIN_BACKEND=openvino
+RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin bench
+USER 10001
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=600s --retries=3 \
+    CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen(f\"http://127.0.0.1:{os.environ.get('THIN_PORT', '8000')}/health\", timeout=4)"]
+CMD ["python", "-m", "servers.thin.app"]

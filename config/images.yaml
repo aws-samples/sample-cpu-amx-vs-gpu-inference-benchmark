@@ -1,0 +1,38 @@
+# Container images this project builds (CDK Docker image assets, pushed to ECR at deploy). The Core
+# stack reads this file (infra/stacks/core.py); the web app's Technical details page shows it next to
+# the Dockerfiles. Engine images that are not built here (vLLM, OpenVINO Model Server) are pinned by
+# digest in config/targets.yaml.
+# thin-openvino and export were removed on 2026-11-21 with the OpenVINO option (config/targets.yaml, T3);
+# their Dockerfiles stay in servers/ for reference.
+images:
+  thin-torch-cuda:
+    dockerfile: servers/thin/Dockerfile.torch
+    base_image: public.ecr.aws/deep-learning-containers/pytorch:2.14.0-cu133-amzn2023@sha256:44582f6d2e055afd2894a61b73f63ed31c369e3b7b6d9d45055f2c7fa612acc6
+    runs_on: GPU hosts (hardware option "vLLM", only for Flan-T5, which vLLM does not serve)
+    purpose: >-
+      The thin server on the CUDA build of PyTorch, used on the GPU side only for the encoder-decoder
+      model (Flan-T5) that vLLM has no API for; its CPU counterpart is OpenVINO through the thin server.
+      The plain-PyTorch CPU option was removed on 2026-11-20 (3-10x below vLLM on the same instance).
+  decider-cpu:
+    dockerfile: servers/decider/Dockerfile
+    base_image: public.ecr.aws/deep-learning-containers/pytorch:2.14.0-cpu-amzn2023@sha256:63ca8b03d47480316f1b8caf016a20b86c04ceb7ffb05a2ba25326c3fcbbbcd2
+    runs_on: AMX CPU hosts (hardware option "vLLM", for the decision model, which vLLM cannot serve)
+    purpose: >-
+      The official Strands Decider server (strands-labs/strands-decider, pinned commit) on the CPU build of
+      PyTorch. A decision model is a LoRA adapter plus a pointer readout on a Gemma 4 torso with the LM head
+      discarded, so vLLM has no API for it; the same server code runs on both sides. On CPU the project serves
+      the torso in fp32 (AVX-512, not AMX), which the report states.
+  decider-cuda:
+    dockerfile: servers/decider/Dockerfile
+    base_image: public.ecr.aws/deep-learning-containers/pytorch:2.14.0-cu133-amzn2023@sha256:44582f6d2e055afd2894a61b73f63ed31c369e3b7b6d9d45055f2c7fa612acc6
+    runs_on: GPU hosts (hardware option "vLLM", for the decision model)
+    purpose: >-
+      The same Strands Decider server on the CUDA build of PyTorch; the torso runs in bf16. Same Dockerfile as
+      the CPU image; only the base image differs.
+  web app:
+    dockerfile: webui/Dockerfile
+    base_image: public.ecr.aws/docker/library/python:3.12-slim (API) and node:22 (UI build stage)
+    runs_on: ECS Fargate (WebApp stack)
+    purpose: >-
+      The FastAPI API and the React UI, built from the hashed requirements lock; runs as a non-root
+      user; syncs prompt pools and datasets from the bucket at start. Not an engine image.
